@@ -5,7 +5,7 @@
     # Must match the NixOS system that runs Steam: SteamVR's runtime uses the
     # host glibc, so a driver built against a newer glibc fails to load
     # ("GLIBC_2.43 not found"). Update together with the system.
-    nixpkgs.url = "github:NixOS/nixpkgs/7993f34ee47e28a3d607a525aadc6c94b73be728";
+    nixpkgs.url = "github:NixOS/nixpkgs/113c61690ba6e41a3ad5d24e97c0e34f87667543";
     # Builds the workspace's dependencies in a separate derivation, so a
     # source change only recompiles ALVR's own crates.
     crane.url = "github:ipetkov/crane";
@@ -110,6 +110,12 @@
           cp -r ./build/alvr_streamer_linux/. $out/
           install -Dm644 alvr/xtask/resources/alvr.desktop $out/share/applications/alvr.desktop
           install -Dm644 resources/ALVR-Icon.svg $out/share/icons/hicolor/scalable/apps/alvr.svg
+        '';
+        # WGPU opens the Vulkan loader with dlopen, so Nix's RPATH shrink
+        # drops it. Restore it on the dashboard without affecting SteamVR.
+        postFixup = ''
+          patchelf --add-rpath "${lib.makeLibraryPath [ pkgs.vulkan-loader ]}" \
+            "$out/bin/alvr_dashboard"
         '';
         meta.mainProgram = "alvr_dashboard";
       });
