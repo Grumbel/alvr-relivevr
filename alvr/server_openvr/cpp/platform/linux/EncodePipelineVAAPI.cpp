@@ -418,7 +418,12 @@ alvr::EncodePipelineVAAPI::EncodePipelineVAAPI(
 }
 
 alvr::EncodePipelineVAAPI::~EncodePipelineVAAPI() {
-    avcodec_send_frame(encoder_ctx, nullptr);
+    // No drain (avcodec_send_frame(ctx, nullptr)) before freeing: nothing
+    // would read the packets, and on an encoder that never got a frame
+    // FFmpeg 8.1's hw_base_encode dereferences its NULL pic_end and
+    // segfaults. That took vrserver down when the encoder was rebuilt right
+    // after the headset left standby. avcodec_free_context releases the
+    // queued pictures itself.
     avcodec_free_context(&encoder_ctx);
     avfilter_graph_free(&filter_graph);
     av_frame_free(&mapped_frame);
