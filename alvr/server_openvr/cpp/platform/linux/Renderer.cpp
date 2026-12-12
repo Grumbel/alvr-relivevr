@@ -790,7 +790,9 @@ void Renderer::render(VkContext& vkCtx, u32 leftIdx, u32 rightIdx, int const wai
     // The fence wait below also orders the destruction of the temporary
     // imported semaphores: the queue waits on them until the submission
     // finishes, so destroying them earlier would be a use after free.
-    assert(vkCtx.dev.waitForFences(fence, true, UINT64_MAX) == vk::Result::eSuccess);
+    if (vkCtx.dev.waitForFences(fence, true, UINT64_MAX) != vk::Result::eSuccess) {
+        throw std::runtime_error("Timed out waiting for the rendered frame");
+    }
     vkCtx.dev.resetFences(fence);
 
     for (u32 i = 0; i < importedCount; ++i) {

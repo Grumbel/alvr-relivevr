@@ -24,17 +24,26 @@
 // slot is close to its next writer.
 constexpr double JobAgeLimitFrames = 1.5;
 
-// Consecutive writer-fence poll timeouts before the GPU wait disarms for the
-// session, so a permanently wedged writer degrades the stream once instead of
-// taxing every frame.
-constexpr uint32_t GpuWaitDisarmThreshold = 30;
-
-// Cap on the writer-fence poll, in frame intervals. The render submission
-// waits on these fences unboundedly while holding the encoder mutex, which
-// Present's rebuild paths also take, so an unsignalled fence must be caught
-// here or it wedges SteamVR's frame loop through the worker built to keep it
-// free.
-constexpr int64_t GpuWaitPollCapFrames = 2;
+// Allow slow apps to take several refresh periods. Keep the wait bounded
+// outside the encoder lock so a stuck writer cannot block a rebuild.
+static bool waitForWriters(const int fds[2]) {
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + milliseconds(100);
+    // Poll separately against one deadline. A ready eye would otherwise
+    // cause poll to spin until the other eye finishes.
+    for (int eye = 0; eye < 2; ++eye) {
+        if (fds[eye] < 0) {
+            continue;
+        }
+        pollfd writer { fds[eye], POLLIN, 0 };
+        auto remaining = ceil<milliseconds>(deadline - steady_clock::now());
+        if (remaining.count() < 0 || poll(&writer, 1, remaining.count()) != 1
+            || writer.revents != POLLIN) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // Guard sleep before render, ms. The compositor's own scene writes carry only
 // detached pre-signaled placeholder fences, so the GPU-side fence wait cannot
@@ -182,6 +191,7 @@ void OvrDirectModeComponent::DrainPendingJob() {
 }
 
 void OvrDirectModeComponent::EncodeWorkerLoop() {
+    uint64_t timeouts = 0;
     while (true) {
         FrameJob job;
         {
@@ -202,62 +212,29 @@ void OvrDirectModeComponent::EncodeWorkerLoop() {
             continue;
         }
 
-        // Bounded gate on the writer's fences, before the encoder lock. On
-        // timeout close the fds and present unguarded instead of wedging.
-        if (job.waitFds[0] >= 0 || job.waitFds[1] >= 0) {
-            bool dropFds = m_gpuWaitPollDisarmed;
-            if (!dropFds) {
-                struct pollfd pfds[2] = {};
-                nfds_t count = 0;
-                for (int e = 0; e < 2; ++e) {
-                    if (job.waitFds[e] >= 0) {
-                        pfds[count].fd = job.waitFds[e];
-                        pfds[count].events = POLLIN;
-                        ++count;
-                    }
-                }
-                auto const capNs = frameInterval() * GpuWaitPollCapFrames;
-                auto const deadline = std::chrono::steady_clock::now() + capNs;
-                bool allSignaled = false;
-                while (!allSignaled) {
-                    int remainingMs = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
-                                          deadline - std::chrono::steady_clock::now()
-                    )
-                                          .count();
-                    if (remainingMs < 0) {
-                        break;
-                    }
-                    if (poll(pfds, count, remainingMs) <= 0) {
-                        break;
-                    }
-                    allSignaled = true;
-                    for (nfds_t i = 0; i < count; ++i) {
-                        if ((pfds[i].revents & POLLIN) == 0) {
-                            allSignaled = false;
-                        }
-                    }
-                }
-                if (allSignaled) {
-                    m_gpuWaitConsecTimeouts = 0;
-                } else {
-                    dropFds = true;
-                    if (++m_gpuWaitConsecTimeouts >= GpuWaitDisarmThreshold) {
-                        m_gpuWaitPollDisarmed = true;
-                        Info(
-                            "Encode worker: writer fences timed out %u frames in a row; "
-                            "GPU wait disarmed for this session\n",
-                            m_gpuWaitConsecTimeouts
-                        );
-                    }
-                }
+        if (!waitForWriters(job.waitFds)) {
+            closeWaitFds(job.waitFds);
+            if (++timeouts % 75 == 1) {
+                Warn("Encode worker: writer fence timeout or error, dropped %llu frames",
+                     (unsigned long long)timeouts);
             }
-            if (dropFds) {
-                closeWaitFds(job.waitFds);
-            }
+            continue;
         }
 
         if (GuardSleepMs > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(GuardSleepMs));
+        }
+
+        // A fence covers only writes outstanding when it was exported.
+        // If either slot was resubmitted, its pixels may now belong to
+        // another pose even though the original fence has signaled.
+        {
+            std::lock_guard<std::mutex> lock(m_jobMutex);
+            if (m_lastSubmission[job.leftIdx] != job.submission
+                || m_lastSubmission[job.rightIdx] != job.submission) {
+                closeWaitFds(job.waitFds);
+                continue;
+            }
         }
 
         try {
@@ -673,19 +650,13 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
     job.generation = m_encGeneration;
     job.enqueueTime = std::chrono::steady_clock::now();
 
-    // Export each eye's write fences so the render submission starts exactly
-    // when the writer finishes. Both eyes or neither: a single armed eye
-    // would order one read correctly and leave the other racing, which is
-    // strictly harder to diagnose than the symmetric fallback.
+    // Retain every available writer fence, even if only one export succeeds.
     {
         u32 const eyeSlot[2] = { leftIdx.value(), rightIdx.value() };
         for (int e = 0; e < 2; ++e) {
             if (m_syncFds[eyeSlot[e]] >= 0) {
                 job.waitFds[e] = exportReadSyncFile(m_syncFds[eyeSlot[e]]);
             }
-        }
-        if (job.waitFds[0] < 0 || job.waitFds[1] < 0) {
-            closeWaitFds(job.waitFds);
         }
     }
 
@@ -701,6 +672,9 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
         if (m_jobPending) {
             closeWaitFds(m_job.waitFds);
         }
+        job.submission = ++m_submission;
+        m_lastSubmission[job.leftIdx] = job.submission;
+        m_lastSubmission[job.rightIdx] = job.submission;
         m_job = job;
         m_jobPending = true;
     }

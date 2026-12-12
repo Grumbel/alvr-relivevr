@@ -2,10 +2,10 @@
 
 ## Verify on the headset
 
-- Pose match in real games, at low fps and after SteamVR recenters (fixed
-  2026-10-24, checked only in the SteamVR environment so far). The log should
-  show `PoseHistory: match … 0 inexact`. Any `no exact pose match` warning
-  means frames carry the wrong pose (jitter).
+- Check world stability in real games, at low fps and after recentering.
+  The warp now uses the submitted rotation even on an inexact PoseHistory
+  match. Check for invalid pose drops and writer fence timeouts around
+  any wobble. Verify recovery when GPU load falls.
 - Laser pointer and controller highlight in the SteamVR status window after
   switching the Vive wand to its own input profile (`a88661a`). Before that,
   SteamVR dropped the dashboard bindings

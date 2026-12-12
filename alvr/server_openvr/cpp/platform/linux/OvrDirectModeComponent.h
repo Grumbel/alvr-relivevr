@@ -129,6 +129,7 @@ private:
         // discards the job if the generation moved (rebuild, shutdown, set
         // switch) between enqueue and processing.
         uint64_t generation;
+        uint64_t submission;
         // sync_file fds exported from the eye textures' write fences in
         // Present. Owned by the job: every path that drops the job without
         // presenting it must close them.
@@ -144,6 +145,9 @@ private:
     std::mutex m_jobMutex;
     std::condition_variable m_jobCv;
     FrameJob m_job {};
+    // Protected by m_jobMutex, including submissions replaced in the mailbox.
+    uint64_t m_submission = 0;
+    std::array<uint64_t, 6> m_lastSubmission {};
     bool m_jobPending = false;
     bool m_workerExit = false;
     // Serializes encoder access: the worker's per-frame enc.present against
@@ -159,12 +163,6 @@ private:
     // writer's fences at Present. Replaced wholesale on every texture-set
     // switch, so stale sets never accumulate.
     int m_syncFds[6] = { -1, -1, -1, -1, -1, -1 };
-    // Consecutive writer-fence poll timeouts; at the threshold the GPU wait
-    // disarms for the session so a wedged writer degrades the stream once
-    // instead of taxing every frame.
-    uint32_t m_gpuWaitConsecTimeouts = 0;
-    bool m_gpuWaitPollDisarmed = false;
-
     // Written by the event loop thread in SetViewParams, read by the worker.
     // Invalid until the client's projection arrives, and the reprojection
     // stays off until then because it has no FOV to build a ray from.
