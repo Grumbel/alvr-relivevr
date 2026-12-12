@@ -100,8 +100,7 @@ PoseHistory::GetBestPoseMatch(const vr::HmdMatrix34_t& pose) const {
     static uint64_t calls = 0, bad = 0;
     ++calls;
     if (minDiff > GOOD_MATCH_DISTANCE) {
-        // The frame gets the wrong pose: the warp starts from it and the
-        // client reprojects from it, so the image jitters.
+        // A nearest neighbour cannot identify an unwarped frame.
         if (bad++ % 75 == 0) {
             Warn(
                 "PoseHistory: no exact pose match (%llu so far): best %.2f deg off, %.1f ms "
@@ -111,6 +110,7 @@ PoseHistory::GetBestPoseMatch(const vr::HmdMatrix34_t& pose) const {
                 (newestTimestampNs - minIt->targetTimestampNs) / 1e6
             );
         }
+        return {};
     } else if (calls % 750 == 0) {
         Info(
             "PoseHistory: match %zu back, diff %.3g (next best %.3g), age %.1f ms, %llu inexact",

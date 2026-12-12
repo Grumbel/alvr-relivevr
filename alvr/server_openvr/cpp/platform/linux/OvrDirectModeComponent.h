@@ -93,10 +93,7 @@ private:
     static const int MAX_LAYERS = 10;
     int m_submitLayer;
     SubmitLayerPerEye_t m_submitLayers[MAX_LAYERS][2];
-    vr::HmdQuaternion_t m_prevFramePoseRotation;
-    vr::HmdQuaternion_t m_framePoseRotation;
-    uint64_t m_targetTimestampNs;
-    uint64_t m_prevTargetTimestampNs;
+    uint64_t m_targetTimestampNs = 0;
     // Track current texture index for each eye to avoid UB with uninitialized data
     std::map<ProcessResource*, uint32_t> m_swapchainIndices;
 
@@ -122,11 +119,8 @@ private:
         uint32_t leftIdx;
         uint32_t rightIdx;
         uint64_t targetTimestampNs;
-        // Orientation the layer was rendered with, captured in Present. The
-        // worker needs it to build the reprojection, and it cannot read
-        // m_framePoseRotation itself because the compositor thread has
-        // overwritten it by then.
-        vr::HmdQuaternion_t renderOrientation;
+        // Snapshot the source rotation alongside the texture indices.
+        vr::HmdMatrix34_t renderPose;
         // Texture bounds of each eye (the rendered sub-rectangle).
         alvr::render::EyeBounds bounds[2];
         // The layer holds linear colour values (see ProcessResource).

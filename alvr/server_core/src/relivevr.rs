@@ -802,7 +802,7 @@ fn video_loop(
     hmd_poses: &AtomicU64,
     recent_poses: &alvr_common::parking_lot::Mutex<RecentPoses>,
 ) {
-    let mut substituted = 0u64;
+    let mut unknown = 0u64;
     // A successful pose lookup on the client erases every older pose from its
     // queue (Motor::GetHeadPoseByPresentTime: list::erase(begin, found)), so
     // ptsSensor must never go backwards: an older stamp is gone and the frame
@@ -885,6 +885,25 @@ fn video_loop(
             continue;
         }
 
+        // A different timestamp would make the client reproject from a
+        // pose the pixels never showed. Dropping an encoded reference also
+        // invalidates dependent frames, so resume on a stereo IDR.
+        let pts_sensor = timestamp_to_ticks(left.header.timestamp);
+        if pts_sensor < last_pts_sensor || !recent_poses.lock().times.contains(&pts_sensor) {
+            if pts_sensor < last_pts_sensor {
+                backwards += 1;
+                max_backwards_ticks = max_backwards_ticks.max(last_pts_sensor - pts_sensor);
+            } else {
+                unknown += 1;
+            }
+            if !waiting_idr {
+                warn!("ReliveVR: dropping invalid pose {pts_sensor} after {last_pts_sensor}");
+            }
+            waiting_idr = true;
+            request_idr(&mut last_idr_request);
+            continue;
+        }
+
         let is_idr = left.header.is_idr && right.header.is_idr;
         if is_idr {
             last_periodic_idr = Instant::now();
@@ -902,23 +921,6 @@ fn video_loop(
         }
 
         let pts = frame_num * pts_step;
-        let mut pts_sensor = timestamp_to_ticks(left.header.timestamp);
-        {
-            let recent = recent_poses.lock();
-            // ptsSensor must be the pose the frame was rendered with: the client's
-            // GVR reprojection corrects by the difference to the current pose
-            // (a newer stamp under-corrects → jitter). Fall back to the freshest
-            // real HMD time only if the render pose is not one the client sent.
-            if !recent.times.contains(&pts_sensor) && recent.latest != 0 {
-                pts_sensor = recent.latest;
-                substituted += 1;
-            }
-        }
-        if pts_sensor < last_pts_sensor {
-            backwards += 1;
-            max_backwards_ticks = max_backwards_ticks.max(last_pts_sensor - pts_sensor);
-            pts_sensor = last_pts_sensor;
-        }
         last_pts_sensor = pts_sensor;
         for (eye, p) in [(0u32, &left), (1u32, &right)] {
             // ALVR strips SPS/PPS from IDRs; MediaCodec wants them in-band.
@@ -940,7 +942,7 @@ fn video_loop(
         }
         if frame_num < 3 || frame_num % 150 == 0 {
             info!(
-                "ReliveVR: frame {frame_num} L={}B R={}B idr={is_idr} ptsSensor={pts_sensor} pose age {} ms (substituted {substituted}, backwards {backwards}, max {:.1} ms)",
+                "ReliveVR: frame {frame_num} L={}B R={}B idr={is_idr} ptsSensor={pts_sensor} pose age {} ms (unknown {unknown}, backwards {backwards}, max {:.1} ms)",
                 left.payload.len(),
                 right.payload.len(),
                 recent_poses.lock().latest.saturating_sub(pts_sensor) / 10_000,

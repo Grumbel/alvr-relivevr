@@ -281,14 +281,14 @@ public:
         bool const idr = idrScheduler.CheckIDRInsertion();
         for (auto& encoder : encoders) {
             encoder->SetParams(params);
-            encoder->PushFrame(0, idr);
+            encoder->PushFrame(targetTimestampNs, idr);
         }
 
         auto const t2 = clock::now();
         alvr::FramePacket framePackets[2];
         for (int eye = 0; eye < 2; ++eye) {
             if (!encoders[eye]->GetEncoded(framePackets[eye])) {
-                assert(false);
+                throw std::runtime_error("Missing encoded eye packet");
             }
         }
         auto const t3 = clock::now();
@@ -319,7 +319,7 @@ public:
                 encoders[eye]->GetCodec(),
                 framePackets[eye].data,
                 framePackets[eye].size,
-                targetTimestampNs,
+                framePackets[eye].pts,
                 framePackets[eye].isIDR,
                 eye
             );

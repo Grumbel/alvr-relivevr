@@ -11,7 +11,6 @@
 #include "OvrDirectModeComponent.h"
 
 #include "alvr_server/Logger.h"
-#include "alvr_server/include/openvr_math.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -87,15 +86,10 @@ static bool IsUnitQuat(double w, double x, double y, double z) {
     return normSq > 1.0 - UnitQuatNormSqTolerance && normSq < 1.0 + UnitQuatNormSqTolerance;
 }
 
-// Fill the warp push constants for a rotational reprojection from
-// renderOrientation to latestOrientation. The shaders sample backwards, so the
-// rotation they need is source-from-destination, R_render^T * R_latest; with
-// the Hamilton product convention of openvr_math.h, conj(q_render) * q_latest
-// composes the same way. Both quaternions are world-from-head, so the world
-// frame cancels and the playspace transform never enters. Returns false, with
-// params left disabled, on a degenerate FOV or a non-unit orientation.
+// The shader samples backwards. Use the submitted layer's actual rotation
+// even when the app has held a frame longer than the tracking history.
 static bool BuildWarpParams(
-    const vr::HmdQuaternion_t& renderOrientation,
+    const vr::HmdMatrix34_t& renderPose,
     const FfiQuat& latestOrientation,
     const FfiFov& leftFov,
     const FfiFov& rightFov,
@@ -110,28 +104,32 @@ static bool BuildWarpParams(
         return false;
     }
     if (!IsUnitQuat(
-            renderOrientation.w, renderOrientation.x, renderOrientation.y, renderOrientation.z
-        )
-        || !IsUnitQuat(
             latestOrientation.w, latestOrientation.x, latestOrientation.y, latestOrientation.z
         )) {
         return false;
     }
 
-    vr::HmdQuaternion_t qLatest
-        = { latestOrientation.w, latestOrientation.x, latestOrientation.y, latestOrientation.z };
-    vr::HmdQuaternion_t qDelta = vrmath::quaternionConjugate(renderOrientation) * qLatest;
+    vr::HmdMatrix34_t latest;
+    HmdMatrix_QuatToMat(
+        latestOrientation.w, latestOrientation.x, latestOrientation.y, latestOrientation.z, &latest
+    );
 
-    vr::HmdMatrix34_t rot;
-    HmdMatrix_QuatToMat(qDelta.w, qDelta.x, qDelta.y, qDelta.z, &rot);
-
-    // GLSL mat4 is column-major: rotation[col * 4 + row].
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            params.rotation[col * 4 + row]
-                = (row < 3 && col < 3) ? rot.m[row][col] : (float)(row == col);
+    // R_render^T * R_latest in GLSL column-major order. Reject missing or
+    // malformed source poses before enabling the warp or changing the stamp.
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            float dot = 0, rotation = 0;
+            for (int k = 0; k < 3; ++k) {
+                dot += renderPose.m[k][row] * renderPose.m[k][col];
+                rotation += renderPose.m[k][row] * latest.m[k][col];
+            }
+            if (!(std::abs(dot - float(row == col)) < 0.001f)) {
+                return false;
+            }
+            params.rotation[col * 4 + row] = rotation;
         }
     }
+    params.rotation[15] = 1;
     memcpy(params.leftTans, leftTans, sizeof(leftTans));
     memcpy(params.rightTans, rightTans, sizeof(rightTans));
     params.enabled = 1;
@@ -292,7 +290,7 @@ void OvrDirectModeComponent::EncodeWorkerLoop() {
 
                 if (latest && viewParamsValid
                     && BuildWarpParams(
-                        job.renderOrientation,
+                        job.renderPose,
                         latest->motion.pose.orientation,
                         viewParams[0].fov,
                         viewParams[1].fov,
@@ -300,6 +298,11 @@ void OvrDirectModeComponent::EncodeWorkerLoop() {
                     )) {
                     stampTimestampNs = latest->targetTimestampNs;
                 }
+            }
+
+            if (!stampTimestampNs) {
+                closeWaitFds(job.waitFds);
+                continue;
             }
 
             enc.setEyeBounds(job.bounds[0], job.bounds[1]);
@@ -499,29 +502,10 @@ void OvrDirectModeComponent::GetNextSwapTextureSetIndex(
 void OvrDirectModeComponent::SubmitLayer(const SubmitLayerPerEye_t (&perEye)[2]) {
     m_presentMutex.lock();
 
-    auto pPose = &perEye[0].mHmdPose; // TODO: are both poses the same? Name HMD suggests yes.
-
     if (m_submitLayer == 0) {
-        // Detect FrameIndex of submitted frame by pPose.
-        // This is important part to achieve smooth headtracking.
-        // We search for history of TrackingInfo and find the TrackingInfo which have nearest matrix
-        // value.
-
-        auto pose = m_poseHistory->GetBestPoseMatch(*pPose);
-        if (pose) {
-            // found the frameIndex
-            m_prevTargetTimestampNs = m_targetTimestampNs;
-            m_targetTimestampNs = pose->targetTimestampNs;
-
-            m_prevFramePoseRotation = m_framePoseRotation;
-            m_framePoseRotation.x = pose->motion.pose.orientation.x;
-            m_framePoseRotation.y = pose->motion.pose.orientation.y;
-            m_framePoseRotation.z = pose->motion.pose.orientation.z;
-            m_framePoseRotation.w = pose->motion.pose.orientation.w;
-        } else {
-            m_targetTimestampNs = 0;
-            m_framePoseRotation = HmdQuaternion_Init(0.0, 0.0, 0.0, 0.0);
-        }
+        // Only an unwarped frame needs the historical sample's timestamp.
+        auto pose = m_poseHistory->GetBestPoseMatch(perEye[0].mHmdPose);
+        m_targetTimestampNs = pose ? pose->targetTimestampNs : 0;
     }
     if (m_submitLayer < MAX_LAYERS) {
         m_submitLayers[m_submitLayer][0] = perEye[0];
@@ -536,6 +520,7 @@ void OvrDirectModeComponent::SubmitLayer(const SubmitLayerPerEye_t (&perEye)[2])
 
 /** Submits queued layers for display. */
 void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
+    const bool hasLayer = m_submitLayer != 0;
     m_submitLayer = 0;
 
     switch (m_encoderState.load()) {
@@ -565,6 +550,10 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
         return;
     case EncoderState::Streaming:
         break;
+    }
+
+    if (!hasLayer) {
+        return;
     }
 
     std::optional<u32> leftIdx;
@@ -673,7 +662,7 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
     job.leftIdx = leftIdx.value();
     job.rightIdx = rightIdx.value();
     job.targetTimestampNs = m_targetTimestampNs;
-    job.renderOrientation = m_framePoseRotation;
+    job.renderPose = m_submitLayers[0][0].mHmdPose;
     for (int e = 0; e < 2; ++e) {
         auto const& b = m_submitLayers[0][e].bounds;
         job.bounds[e] = { b.uMin, b.vMin, b.uMax, b.vMax };
