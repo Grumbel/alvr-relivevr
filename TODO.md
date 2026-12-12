@@ -2,7 +2,8 @@
 
 ## Verify on the headset
 
-- Check world stability in real games, at low fps and after recentering.
+- Loading screens and high GPU load stayed responsive without wobble
+  in headset testing. Still check world stability after recentering.
   The warp now uses the submitted rotation even on an inexact PoseHistory
   match. Check for invalid pose drops and writer fence timeouts around
   any wobble. Verify recovery when GPU load falls.
@@ -15,6 +16,12 @@
 - Is `disableLinuxWaitForPresent` still needed on ALVR master?
 
 ## Open
+
+- Force-exiting Aircar crashed vrcompositor on SteamVR 2.19.7. Its
+  replacement failed to allocate the first 2160×2160 shared image
+  (VRInitError_Compositor_CreateDriverDirectModeResolveTextures).
+  Restarting SteamVR restored video. The driver now handles failed
+  allocations cleanly. The original crash remains unexplained.
 
 - SteamVR Home stutters (looks like missed frames); the plain SteamVR
   environment is smooth. Home is disabled for now (`enableHomeApp: false`).

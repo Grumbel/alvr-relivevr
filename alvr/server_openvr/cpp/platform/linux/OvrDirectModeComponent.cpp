@@ -328,6 +328,7 @@ void OvrDirectModeComponent::CreateSwapTextureSet(
         pSwapTextureSetDesc->nSampleCount
     );
 
+    *pOutSwapTextureSet = {};
     ProcessResource* processResource = new ProcessResource();
     processResource->textDesc = *pSwapTextureSetDesc;
     processResource->pid = unPid;
@@ -344,7 +345,6 @@ void OvrDirectModeComponent::CreateSwapTextureSet(
         Info("Swap texture set owner '%s': %s content", comm,
              processResource->linearContent ? "linear" : "sRGB");
     }
-    m_swapchainIndices[processResource] = 0;
 
     {
         auto pid = getpid();
@@ -374,18 +374,22 @@ void OvrDirectModeComponent::CreateSwapTextureSet(
             &myHandle
         );
 
-        uint64_t ipcHandle = 0;
-        vr::VRIPCResourceManager()->RefResource(myHandle, &ipcHandle);
-
-        if (!success) {
+        if (!success || !myHandle) {
             Error("VRCIPCResourceManager: Failed to create shared texture\n");
             CleanupProcessResource(processResource);
             return;
         }
 
-        int fd = 0;
-        auto ret = vr::VRIPCResourceManager()->ReceiveSharedFd(ipcHandle, &fd);
-        if (ret == false) {
+        uint64_t ipcHandle = 0;
+        if (!vr::VRIPCResourceManager()->RefResource(myHandle, &ipcHandle)) {
+            Error("Failed to reference shared texture %p", myHandle);
+            vr::VRIPCResourceManager()->UnrefResource(myHandle);
+            CleanupProcessResource(processResource);
+            return;
+        }
+
+        int fd = -1;
+        if (!vr::VRIPCResourceManager()->ReceiveSharedFd(ipcHandle, &fd)) {
             Error("Failed to get fd for texture\n");
             vr::VRIPCResourceManager()->UnrefResource(myHandle);
             CleanupProcessResource(processResource);
@@ -395,11 +399,16 @@ void OvrDirectModeComponent::CreateSwapTextureSet(
         processResource->fds[i] = fd;
         processResource->sharedHandles[i] = myHandle;
 
-        m_handleMap.insert(
-            std::make_pair(processResource->sharedHandles[i], std::make_pair(processResource, i))
-        );
-        pOutSwapTextureSet->rSharedTextureHandles[i] = myHandle;
-        Info("Created Texture %d %p\n", i, processResource->sharedHandles[i]);
+        Info("Created Texture %d %p\n", i, myHandle);
+    }
+
+    // Only publish complete sets. Cleanup on failure invalidates every
+    // previously allocated handle in the set.
+    m_swapchainIndices[processResource] = 0;
+    for (int i = 0; i < 3; ++i) {
+        auto handle = processResource->sharedHandles[i];
+        m_handleMap.emplace(handle, std::make_pair(processResource, i));
+        pOutSwapTextureSet->rSharedTextureHandles[i] = handle;
     }
 }
 

@@ -79,8 +79,8 @@ private:
 
     // Resource for each process
     struct ProcessResource {
-        vr::SharedTextureHandle_t sharedHandles[3];
-        int fds[3];
+        vr::SharedTextureHandle_t sharedHandles[3] {};
+        int fds[3] = { -1, -1, -1 };
         SwapTextureSetDesc_t textDesc;
         uint32_t pid;
         // vrcompositor writes linear colour values into its sRGB textures
