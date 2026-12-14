@@ -113,6 +113,10 @@ pub async fn web_server(connection_context: Arc<ConnectionContext>) -> Result<()
                 .nest(
                     "/steamvr",
                     Router::new()
+                        .route(
+                            "/invalidate-swap-textures",
+                            routing::post(invalidate_swap_textures),
+                        )
                         .route("/restart", routing::post(restart_steamvr))
                         .route("/shutdown", routing::post(shutdown_steamvr)),
                 )
@@ -261,6 +265,19 @@ async fn unregister_driver(Json(path): Json<PathBuf>) {
 
     if let Ok(list) = alvr_server_io::get_registered_drivers() {
         alvr_events::send_event(EventType::DriversList(list));
+    }
+}
+
+async fn invalidate_swap_textures(State(ctx): State<Arc<ConnectionContext>>) -> StatusCode {
+    if ctx.video_channel_sender.lock().is_none() {
+        return StatusCode::CONFLICT;
+    }
+    match ctx
+        .events_sender
+        .send(ServerCoreEvent::InvalidateSwapTextureSets)
+    {
+        Ok(()) => StatusCode::ACCEPTED,
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 

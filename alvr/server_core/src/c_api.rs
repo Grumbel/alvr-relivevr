@@ -317,6 +317,7 @@ pub unsafe extern "C" fn alvr_poll_event(out_event: *mut AlvrEvent, timeout_ns: 
             ServerCoreEvent::ShutdownPending => unsafe {
                 *out_event = AlvrEvent::ShutdownPending;
             },
+            ServerCoreEvent::InvalidateSwapTextureSets => return false,
             ServerCoreEvent::GameRenderLatencyFeedback(_)
             | ServerCoreEvent::SetOpenvrProperty { .. } => {} // implementation not needed
             ServerCoreEvent::ProximityState(headset_is_worn) => unsafe {

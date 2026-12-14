@@ -24,6 +24,9 @@ public:
     );
     ~OvrDirectModeComponent();
 
+    // Tag allocations made after an explicit compositor invalidation.
+    void BeginSwapTextureReset() { ++m_textureGeneration; }
+
     void RequestIdr() { enc.requestIdr(); }
 
     // Called from the event loop thread when negotiated settings arrive.
@@ -83,6 +86,7 @@ private:
         int fds[3] = { -1, -1, -1 };
         SwapTextureSetDesc_t textDesc;
         uint32_t pid;
+        uint64_t generation;
         // vrcompositor writes linear colour values into its sRGB textures
         // (apps write sRGB-encoded ones), so its frames need encoding.
         bool linearContent = false;
@@ -97,6 +101,7 @@ private:
     // Track current texture index for each eye to avoid UB with uninitialized data
     std::map<ProcessResource*, uint32_t> m_swapchainIndices;
 
+    std::atomic<uint64_t> m_textureGeneration { 0 };
     std::array<vr::SharedTextureHandle_t, 6> layer0Texts {};
 
     alvr::Encoder enc;

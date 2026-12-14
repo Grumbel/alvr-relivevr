@@ -482,6 +482,9 @@ fn spawn_event_loop(events_receiver: mpsc::Receiver<ServerCoreEvent>) {
                         unsafe { SetButton(entry.path_id, value) };
                     }
                 }
+                ServerCoreEvent::InvalidateSwapTextureSets => unsafe {
+                    InvalidateSwapTextureSets()
+                },
                 ServerCoreEvent::RequestIDR => unsafe { RequestIDR() },
                 ServerCoreEvent::GameRenderLatencyFeedback(game_latency) => {
                     if cfg!(target_os = "linux") && game_latency.as_secs_f32() > 0.25 {

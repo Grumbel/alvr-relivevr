@@ -332,6 +332,7 @@ void OvrDirectModeComponent::CreateSwapTextureSet(
     ProcessResource* processResource = new ProcessResource();
     processResource->textDesc = *pSwapTextureSetDesc;
     processResource->pid = unPid;
+    processResource->generation = m_textureGeneration.load();
     {
         char comm[64] = {};
         std::string path = "/proc/" + std::to_string(unPid) + "/comm";
@@ -566,6 +567,7 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
             return;
         }
 
+        const auto previous = layer0Texts;
         std::array<int, 6> fds;
 
         // Vulkan takes ownership of an fd when it imports it, so the copies kept
@@ -626,8 +628,28 @@ void OvrDirectModeComponent::Present(vr::SharedTextureHandle_t syncTexture) {
         m_encGeneration++;
 
         try {
+            enc.shutdown();
             enc.createImages(rendererCI);
             enc.initEncoding();
+
+            // SteamVR 2.19.7 replaces both compositor sets on invalidation
+            // without calling DestroySwapTextureSet. Retire only the prior
+            // layer-zero sets after importing a complete replacement pair.
+            const auto* left = leftIt->second.first;
+            const auto* right = rightIt->second.first;
+            if (left->linearContent && right->linearContent && left->pid == right->pid
+                && left->generation == right->generation && left->generation != 0) {
+                for (auto handle : { previous[0], previous[3] }) {
+                    auto it = m_handleMap.find(handle);
+                    if (it == m_handleMap.end())
+                        continue;
+                    auto* old = it->second.first;
+                    if (old->pid == left->pid && old->generation < left->generation) {
+                        Info("Retiring invalidated eye texture set for pid=%u", old->pid);
+                        CleanupProcessResource(old);
+                    }
+                }
+            }
         } catch (std::exception const& e) {
             Error(
                 "Could not set up the encoder: %s. Staying idle until the next client connect.\n",

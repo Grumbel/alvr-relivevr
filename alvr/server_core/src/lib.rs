@@ -98,6 +98,7 @@ pub enum ServerCoreEvent {
         poll_timestamp: Duration,
     },
     Buttons(Vec<ButtonEntry>), // Note: this is after mapping
+    InvalidateSwapTextureSets,
     RequestIDR,
     GameRenderLatencyFeedback(Duration), // only used for SteamVR
     ShutdownPending,

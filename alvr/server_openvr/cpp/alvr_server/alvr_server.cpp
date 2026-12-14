@@ -413,6 +413,18 @@ void SetTracking(
     }
 }
 
+void InvalidateSwapTextureSets() {
+#ifdef __linux__
+    if (g_driver_provider.hmd && g_driver_provider.hmd->m_directModeComponent) {
+        g_driver_provider.hmd->m_directModeComponent->BeginSwapTextureReset();
+        Info("Requesting SteamVR swap texture invalidation\n");
+        vr::VRServerDriverHost()->VendorSpecificEvent(
+            g_driver_provider.hmd->object_id, vr::VREvent_InvalidateSwapTextureSets, {}, 0
+        );
+    }
+#endif
+}
+
 void RequestDriverResync() {
     if (g_driver_provider.hmd) {
         vr::VRServerDriverHost()->VendorSpecificEvent(

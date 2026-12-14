@@ -89,11 +89,24 @@ Mirage Solo configuration (resolution, refresh rate, FOV).
 | `nix run .#steamvr` | Register the driver and start SteamVR through Steam, no dashboard needed |
 | `nix run .#register-driver` | Register this flake's driver in `~/.config/openvr/openvrpaths.vrpath` and unregister every other ALVR driver |
 | `nix run .#register-dev-driver` | Same for a development build in `./build/alvr_streamer_linux` (see below) |
+| `nix run .#reset-eye-textures` | Ask SteamVR to recreate the eye textures during a stream |
 | `nix run .#restart-client` | Restart the ReliveVR app on the headset over adb |
 | `nix run .#logcat` | Follow the ReliveVR client's log over adb |
 
 The registered driver path is a Nix store path. After `nix store gc` it can
 disappear, so register it again (any of the first four apps does that).
+
+### Recovering from stereo lag
+
+If one eye lags after wakeup, leave the headset streaming and run
+`nix run .#reset-eye-textures`. This asks SteamVR to replace its eye
+textures without restarting SteamVR. The view may pause briefly while
+ALVR imports the new textures and rebuilds the encoders.
+
+The command uses the local dashboard API on port 8082. A successful
+request means it was queued. With file logging enabled, look for two
+new `CreateSwapTextureSet` entries in `~/alvr_session_log.txt`.
+HTTP 409 means there is no active stream.
 
 ## Important: nixpkgs must match your system
 

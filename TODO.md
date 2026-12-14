@@ -2,6 +2,10 @@
 
 ## Verify on the headset
 
+- When one eye lags, try `nix run .#reset-eye-textures` with the game
+  running. SteamVR 2.19.7 recreated both sets during a healthy stream.
+  Confirm it fixes visible lag before considering a reset on reconnect.
+
 - Loading screens and high GPU load stayed responsive without wobble
   in headset testing. Still check world stability after recentering.
   The warp now uses the submitted rotation even on an inexact PoseHistory

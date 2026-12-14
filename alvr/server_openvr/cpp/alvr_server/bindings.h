@@ -249,6 +249,7 @@ extern "C" void SetTracking(
     const FfiDeviceMotion* bodyTrackerMotions,
     int bodyTrackerMotionCount
 );
+extern "C" void InvalidateSwapTextureSets();
 extern "C" void RequestDriverResync();
 extern "C" void ShutdownSteamvr();
 

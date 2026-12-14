@@ -178,6 +178,13 @@
           exec steam steam://run/250820
         '';
 
+        reset-eye-textures = app "alvr-relivevr-reset-eye-textures"
+          "Ask SteamVR to recreate the eye textures during streaming" [ pkgs.curl ] ''
+            curl --fail-with-body --silent --show-error --max-time 5 \
+              -H 'X-ALVR: true' -X POST http://127.0.0.1:8082/api/steamvr/invalidate-swap-textures
+            echo "Requested eye texture reset. Check the server log for CreateSwapTextureSet."
+          '';
+
         # Restart the ReliveVR client on the headset so it reconnects.
         restart-client = app "relivevr-restart-client"
           "Restart the ReliveVR app on the headset (adb)" [ pkgs.android-tools ] ''
